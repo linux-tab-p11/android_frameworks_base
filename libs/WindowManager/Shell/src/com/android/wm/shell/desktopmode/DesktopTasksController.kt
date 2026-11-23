@@ -1969,14 +1969,24 @@ class DesktopTasksController(
             val transition = freeformTaskTransitionStarter.startPipTransition(wct)
             minimizeMultiActivityRunnable?.invoke(transition)
         } else {
+            // Minimizing the last visible window leaves the desk empty: deactivate it and go
+            // home, as closing it from the header does, instead of keeping the empty desk over
+            // the home screen (only the desktop wallpaper activity, taskbar stashed).
             val desktopExitRunnable =
                 performDesktopExitCleanUp(
                     wct = wct,
                     deskId = deskId,
                     displayId = displayId,
                     userId = userId,
-                    willExitDesktop = false,
+                    willExitDesktop =
+                        willExitDesktop(
+                            triggerTaskId = taskId,
+                            displayId = displayId,
+                            userId = userId,
+                            forceExitDesktop = false,
+                        ),
                     removingLastTaskId = null,
+                    shouldEndUpAtHome = true,
                     exitReason = ExitReason.TASK_MINIMIZED,
                 )
             // Notify immersive handler as it might need to exit immersive state.
@@ -4918,6 +4928,37 @@ class DesktopTasksController(
                 task = task,
             )
         }
+
+        // The app closed (or moved to back) its last visible window by itself, e.g. finishing
+        // its root activity on Back: leave the desk and go home as closing it from the header
+        // does (onDesktopWindowClose). Otherwise the empty desk stays active over the home
+        // screen, showing only the desktop wallpaper activity with the taskbar stashed.
+        val desktopExitRunnable =
+            if (
+                willExitDesktop(
+                    triggerTaskId = task.taskId,
+                    displayId = task.displayId,
+                    userId = task.userId,
+                    forceExitDesktop = false,
+                )
+            ) {
+                performDesktopExitCleanUp(
+                    wct = wct,
+                    deskId = deskId,
+                    displayId = task.displayId,
+                    userId = task.userId,
+                    willExitDesktop = true,
+                    removingLastTaskId =
+                        if (isLastTask && requestType != TRANSIT_TO_BACK) task.taskId else null,
+                    shouldEndUpAtHome = true,
+                    exitReason =
+                        if (requestType == TRANSIT_TO_BACK) ExitReason.TASK_MINIMIZED
+                        else ExitReason.TASK_FINISHED,
+                )
+            } else {
+                null
+            }
+        desktopExitRunnable?.invoke(transition)
 
         if (!DesktopModeFlags.ENABLE_DESKTOP_WINDOWING_BACK_NAVIGATION.isTrue) {
             repository.addClosingTask(
