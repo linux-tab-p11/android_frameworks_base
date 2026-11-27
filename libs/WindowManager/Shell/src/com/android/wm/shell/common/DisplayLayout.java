@@ -421,9 +421,9 @@ public class DisplayLayout {
         getStableBounds(outBounds);
 
         if (mNavBarFrameHeight != mTaskbarFrameHeight) {
-            // Currently not in pinned taskbar mode, exclude taskbar insets instead of current
-            // navigation insets from bounds.
-            outBounds.bottom = mHeight - mTaskbarFrameHeight;
+            // Currently not in pinned taskbar mode: the taskbar hides by itself and shows over
+            // the windows, which get its insets while it is shown. Use the whole height.
+            outBounds.bottom = mHeight;
         }
     }
 
