@@ -182,6 +182,9 @@ class AppHeaderController(
     private var isLayoutMenuHovered = false
     private var isAppHeaderMaximizeButtonHovered = false
     private var loadAppInfoJob: Job? = null
+    /* The task description the name and icon were loaded with */
+    private var loadedLabel: String? = null
+    private var loadedIcon: Any? = null
 
     override fun relayout(
         params: RelayoutParams,
@@ -240,10 +243,29 @@ class AppHeaderController(
             updateLayoutMenu(startT)
 
             updateViewHolder(params.hasGlobalFocus)
+            reloadAppInfoIfDescriptionChanged()
 
             notifyCaptionStateChanged()
             return captionLayout
         }
+
+    /* A new label or icon in the task description: the header shows it */
+    private fun reloadAppInfoIfDescriptionChanged() {
+        val label = taskInfo.taskDescription?.label
+        val icon = taskInfo.taskDescription?.iconFilename
+        if (label == loadedLabel && icon == loadedIcon) return
+        loadedLabel = label
+        loadedIcon = icon
+        val holder = viewHolder
+        loadAppInfoJob?.cancel()
+        loadAppInfoJob =
+            mainScope.launch {
+                val (name, headerIcon) = taskResourceLoader.getNameAndHeaderIcon(taskInfo)
+                holder.setAppName(name)
+                holder.setAppIcon(headerIcon)
+                notifyCaptionStateChanged()
+            }
+    }
 
     override fun getCaptionTopPadding(): Int {
         if (!inFullImmersive) {
@@ -629,6 +651,8 @@ class AppHeaderController(
                 decorThemeUtilFactory = decorThemeUtilFactory,
             )
 
+        loadedLabel = taskInfo.taskDescription?.label
+        loadedIcon = taskInfo.taskDescription?.iconFilename
         loadAppInfoJob =
             mainScope.launch {
                 val (name, icon) = taskResourceLoader.getNameAndHeaderIcon(taskInfo)

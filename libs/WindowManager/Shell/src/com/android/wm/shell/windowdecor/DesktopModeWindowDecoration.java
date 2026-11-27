@@ -155,6 +155,10 @@ import java.util.function.Supplier;
 @Deprecated
 public class DesktopModeWindowDecoration extends WindowDecoration<WindowDecorLinearLayout>
         implements HandleMenuController, ManageWindowsMenuController, LayoutMenuController {
+    /* The label and icon file of the task description the caption was loaded with */
+    private String mLoadedLabel;
+    private String mLoadedIconFile;
+
     private static final String TAG = "DesktopModeWindowDecoration";
 
     @VisibleForTesting
@@ -591,10 +595,22 @@ public class DesktopModeWindowDecoration extends WindowDecoration<WindowDecorLin
             return;
         }
 
-        if (oldRootView != mResult.mRootView && taskInfo.isVisibleRequested) {
+        final ActivityManager.TaskDescription description = taskInfo.taskDescription;
+        final String label = description != null && description.getLabel() != null
+                ? description.getLabel() : null;
+        final String iconFile = description != null ? description.getIconFilename() : null;
+        final boolean newRoot = oldRootView != mResult.mRootView;
+        if (newRoot && taskInfo.isVisibleRequested) {
             disposeStatusBarInputLayer();
             mWindowDecorViewHolder = createViewHolder();
-            // Load these only when first creating the view.
+        }
+        // Load these when first creating the view, and again as the task description
+        // changes (windows whose caption shows its label and icon)
+        if ((newRoot && taskInfo.isVisibleRequested)
+                || !java.util.Objects.equals(label, mLoadedLabel)
+                || !java.util.Objects.equals(iconFile, mLoadedIconFile)) {
+            mLoadedLabel = label;
+            mLoadedIconFile = iconFile;
             loadTaskNameAndIconInBackground((name, icon) -> {
                 final AppHeaderViewHolder appHeader = asAppHeader(mWindowDecorViewHolder);
                 if (appHeader != null) {
