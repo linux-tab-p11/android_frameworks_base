@@ -16,12 +16,14 @@
 package com.android.wm.shell.windowdecor.common
 
 import android.annotation.DimenRes
+import android.app.ActivityManager
 import android.app.ActivityManager.RunningTaskInfo
 import android.content.Context
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.content.pm.PackageManager.NameNotFoundException
 import android.graphics.Bitmap
+import android.graphics.drawable.BitmapDrawable
 import android.os.Handler
 import android.os.LocaleList
 import android.os.UserHandle
@@ -144,6 +146,10 @@ class WindowDecorTaskResourceLoaderImpl(
             cachedResources != null &&
                 taskInfo.getConfiguration().getLocales().equals(localeListActiveOnCacheTime)
         ) {
+            if (cachedResources.fromTaskDescription) {
+                withTaskDescription(taskInfo, cachedResources, callback)
+                return
+            }
             callback(cachedResources.appName, cachedResources.appIcon)
             return
         }
@@ -154,6 +160,10 @@ class WindowDecorTaskResourceLoaderImpl(
                 taskToResourceCache[taskInfo.taskId] = resources
             }
             localeListOnCache[taskInfo.taskId] = taskInfo.getConfiguration().getLocales()
+            if (resources.fromTaskDescription) {
+                withTaskDescription(taskInfo, resources, callback)
+                return@launch
+            }
             callback(resources.appName, resources.appIcon)
         }
     }
@@ -183,6 +193,7 @@ class WindowDecorTaskResourceLoaderImpl(
         existingTasks.remove(taskInfo.taskId)
         taskToResourceCache.remove(taskInfo.taskId)
         localeListOnCache.remove(taskInfo.taskId)
+        taskDescriptionIcons.remove(taskInfo.taskId)
     }
 
     private fun checkWindowDecorExists(taskInfo: RunningTaskInfo) {
@@ -209,6 +220,8 @@ class WindowDecorTaskResourceLoaderImpl(
                     appIcon = appIcon,
                     veilIcon = veilIcon,
                     shouldCacheResult = true,
+                    fromTaskDescription =
+                        activityInfo.metaData?.getBoolean(CAPTION_FROM_TASK_DESCRIPTION) == true,
                 )
             } catch (e: NameNotFoundException) {
                 Slog.e(TAG, "Failed to get app resources")
@@ -230,7 +243,7 @@ class WindowDecorTaskResourceLoaderImpl(
         }
 
     private fun getActivityInfo(taskInfo: RunningTaskInfo, pm: PackageManager): ActivityInfo {
-        return pm.getActivityInfo(taskInfo.component(), /* flags= */ 0)
+        return pm.getActivityInfo(taskInfo.component(), PackageManager.GET_META_DATA)
     }
 
     private fun assertMainThread() {
@@ -246,7 +259,66 @@ class WindowDecorTaskResourceLoaderImpl(
         val appIcon: Bitmap,
         val veilIcon: Bitmap,
         val shouldCacheResult: Boolean,
+        /* The activity asks for the label and icon of its task description */
+        val fromTaskDescription: Boolean = false,
     )
+
+    /* Header icons made from task description icons, by the bitmap they come from */
+    private val taskDescriptionIcons = HashMap<Int, Pair<Any, Bitmap>>()
+
+    /*
+     * The name and icon of an activity that declares CAPTION_FROM_TASK_DESCRIPTION
+     * (windows of other environments, such as the programs of Linux containers): those
+     * of its task description, else those of the app
+     */
+    private fun withTaskDescription(
+        taskInfo: RunningTaskInfo,
+        resources: AppResources,
+        callback: (CharSequence, Bitmap) -> Unit,
+    ) {
+        val description = taskInfo.taskDescription
+        val label = description?.label?.takeIf { it.isNotEmpty() } ?: resources.appName
+        if (description == null) {
+            callback(label, resources.appIcon)
+            return
+        }
+        /* The icon: in memory, or in the file the system saved it to */
+        val key: Any? = description.inMemoryIcon ?: description.iconFilename
+        if (key == null) {
+            callback(label, resources.appIcon)
+            return
+        }
+        val cached = taskDescriptionIcons[taskInfo.taskId]
+        if (cached != null && cached.first == key) {
+            callback(label, cached.second)
+            return
+        }
+        mainScope.launch {
+            val bitmap =
+                description.inMemoryIcon
+                    ?: withContext(bgDispatcher) {
+                        try {
+                            ActivityManager.TaskDescription.loadTaskDescriptionIcon(
+                                description.iconFilename,
+                                taskInfo.userId,
+                            )
+                        } catch (e: RuntimeException) {
+                            null
+                        }
+                    }
+            if (bitmap == null) {
+                callback(label, resources.appIcon)
+                return@launch
+            }
+            val icon =
+                headerIconFactory.createIconBitmap(
+                    BitmapDrawable(null as android.content.res.Resources?, bitmap),
+                    /* scale= */ 1f,
+                )
+            taskDescriptionIcons[taskInfo.taskId] = Pair(key, icon)
+            callback(label, icon)
+        }
+    }
 
     private fun dump(pw: PrintWriter, prefix: String) {
         val innerPrefix = "$prefix  "
@@ -266,3 +338,6 @@ fun Context.createIconFactory(@DimenRes dimensions: Int): BaseIconFactory {
     val iconSize = resources.getDimensionPixelSize(dimensions)
     return BaseIconFactory(this, densityDpi, iconSize)
 }
+
+/** Meta-data of an activity whose caption shows the label and icon of its task description. */
+const val CAPTION_FROM_TASK_DESCRIPTION = "linuxcontainer.window.CAPTION_FROM_TASK_DESCRIPTION"
